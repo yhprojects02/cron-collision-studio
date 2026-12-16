@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cron Collision Studio — Timezone &amp; Job Storm Inspector</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <canvas id="latticeCanvas" class="lattice-canvas" aria-hidden="true"></canvas>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="wordmark">cron-collision-studio</a>
+      <div class="topbar-meta">
+        <span class="meta-text" id="storageIndicator">Java 17 · Checking storage</span>
+        <button type="button" class="text-toggle" id="motionToggle" aria-pressed="false">Motion: On</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="masthead">
+      <div class="masthead-lead">
+        <h1>Spot cron storms before they hit production.</h1>
+        <p class="masthead-copy">Simulate 5-field Unix and 6-field Spring schedules across timezones, catch midnight and DST collisions, and export staggered offsets.</p>
+      </div>
+
+      <div class="masthead-verdict" id="verdictPanel">
+        <div class="verdict-head">
+          <span class="verdict-label">Fleet verdict</span>
+          <span class="verdict-meta" id="peakWindowMeta">Peak window loading</span>
+        </div>
+        <div class="verdict-code" id="verdictCode" data-tone="storm">ANALYZING</div>
+        <div class="spectrum-wrap">
+          <div class="spectrum-bars" id="mastheadSparkline" aria-label="24-hour concurrency distribution"></div>
+          <div class="spectrum-axis">
+            <span>00:00 UTC</span>
+            <span>06:00</span>
+            <span>12:00</span>
+            <span>18:00</span>
+            <span>23:00</span>
+          </div>
+        </div>
+        <dl class="metric-strip">
+          <div><dt>Peak concurrent</dt><dd id="metricPeak">0</dd></div>
+          <div><dt>Exact collisions</dt><dd id="metricExact">0</dd></div>
+          <div><dt>Near misses</dt><dd id="metricNear">0</dd></div>
+          <div><dt>Scheduled runs</dt><dd id="metricRuns">0</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="studio-grid">
+      <aside class="rail">
+        <div class="rail-section">
+          <h2 class="rail-heading">Fleet scenarios</h2>
+          <div class="preset-list" id="presetList" role="listbox" aria-label="Cron fleet presets"></div>
+          <p class="rail-summary" id="presetSummary"></p>
+        </div>
+
+        <div class="rail-section">
+          <div class="control-group">
+            <span class="control-label">Simulation horizon</span>
+            <div class="segmented" id="horizonControl" role="radiogroup" aria-label="Simulation horizon">
+              <button type="button" class="seg-opt is-active" data-value="24">24h</button>
+              <button type="button" class="seg-opt" data-value="48">48h</button>
+              <button type="button" class="seg-opt" data-value="72">72h</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <span class="control-label">Guard overlap buffer</span>
+            <div class="segmented" id="overlapControl" role="radiogroup" aria-label="Guard overlap buffer">
+              <button type="button" class="seg-opt" data-value="3">3m</button>
+              <button type="button" class="seg-opt is-active" data-value="5">5m</button>
+              <button type="button" class="seg-opt" data-value="10">10m</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="rail-actions">
+          <button type="button" class="btn-primary" id="analyzeBtn">
+            <span>Analyze fleet</span>
+            <kbd>⌘↵</kbd>
+          </button>
+          <button type="button" class="btn-link" id="staggerBtn">Auto-stagger colliding jobs</button>
+        </div>
+      </aside>
+
+      <div class="stage">
+        <nav class="stage-tabs" role="tablist" aria-label="Workspace views">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="collisions">
+            Collisions <span class="tab-count" id="tabCountFindings">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="editor">
+            Fleet editor <span class="tab-count" id="tabCountJobs">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="export">
+            Staggered export
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="history">
+            Audit log <span class="tab-count" id="tabCountHistory">0</span>
+          </button>
+          <span class="tab-ink" id="tabInk" aria-hidden="true"></span>
+        </nav>
+
+        <div class="stage-body">
+          <section class="tab-panel is-active" id="panel-collisions" role="tabpanel">
+            <div class="panel-toolbar">
+              <div class="panel-heading-group">
+                <h2 class="stage-heading">Collision timeline</h2>
+                <p class="stage-sub" id="peakSummaryLine">Evaluating timezone alignment across fleet.</p>
+              </div>
+              <div class="segmented compact" id="severityFilter" role="radiogroup" aria-label="Filter findings">
+                <button type="button" class="seg-opt is-active" data-filter="all">All</button>
+                <button type="button" class="seg-opt" data-filter="storm">Storm</button>
+                <button type="button" class="seg-opt" data-filter="collision">Exact</button>
+                <button type="button" class="seg-opt" data-filter="near_miss">Near miss</button>
+              </div>
+            </div>
+
+            <div class="heatmap-block">
+              <div class="heatmap-header">
+                <span>Hourly concurrency heatmap (UTC)</span>
+                <span class="mono-note" id="heatmapNote">Hover any hour to inspect concurrent load</span>
+              </div>
+              <div class="heatmap-grid" id="hourlyHeatmap"></div>
+            </div>
+
+            <div class="findings-stream" id="findingsStream"></div>
+          </section>
+
+          <section class="tab-panel" id="panel-editor" role="tabpanel" hidden>
+            <div class="panel-toolbar">
+              <div class="panel-heading-group">
+                <h2 class="stage-heading">Scheduled jobs</h2>
+                <p class="stage-sub">Edit 5-field Unix or 6-field Spring cron expressions and timezones directly.</p>
+              </div>
+              <button type="button" class="btn-outline" id="addJobBtn">Add job</button>
+            </div>
+            <div class="editor-list" id="editorList"></div>
+          </section>
+
+          <section class="tab-panel" id="panel-export" role="tabpanel" hidden>
+            <div class="panel-toolbar">
+              <div class="panel-heading-group">
+                <h2 class="stage-heading">Staggered schedule export</h2>
+                <p class="stage-sub">Prime-minute offset configuration ready to paste into Spring Boot or Kubernetes.</p>
+              </div>
+              <div class="export-controls">
+                <div class="segmented compact" id="exportFormatControl" role="radiogroup" aria-label="Export format">
+                  <button type="button" class="seg-opt is-active" data-format="spring">Spring @Scheduled</button>
+                  <button type="button" class="seg-opt" data-format="k8s">K8s CronJob</button>
+                </div>
+                <button type="button" class="btn-outline" id="copyExportBtn">Copy code</button>
+              </div>
+            </div>
+            <pre class="code-surface"><code id="exportCode"></code></pre>
+          </section>
+
+          <section class="tab-panel" id="panel-history" role="tabpanel" hidden>
+            <div class="panel-toolbar">
+              <div class="panel-heading-group">
+                <h2 class="stage-heading">Persisted audit log</h2>
+                <p class="stage-sub">Recent fleet collision runs recorded in schema <code>cron_collision_studio</code>.</p>
+              </div>
+              <button type="button" class="btn-outline" id="refreshHistoryBtn">Refresh</button>
+            </div>
+            <div class="history-stream" id="historyStream"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
