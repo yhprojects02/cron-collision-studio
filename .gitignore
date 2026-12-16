@@ -1,0 +1,19 @@
+# Local secrets
+.env
+.env.local
+
+# Java / Maven build outputs
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.log
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
